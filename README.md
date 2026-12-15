@@ -14,6 +14,25 @@ EXPLORE: <vague idea>   → expand into 3 directions, trade-offs, recommendation
 anything else           → one-line usage hint
 ```
 
+## Example
+
+Message: `REFINE: self-hosted uptime monitor for my homelab with Telegram alerts and a status page`
+
+The template engine (no AI) writes a summary, the components, questions to decide and next steps, plus this diagram:
+
+```mermaid
+flowchart TD
+  user(("User"))
+  core["Self-hosted uptime monitor for my homelab"]
+  user --> core
+  p1>"Telegram alerts"]
+  core --> p1
+  p1 -.-> user
+  p2[/"Status page"/]
+  user --> p2
+  p2 --> core
+```
+
 Pipeline per message:
 
 ```mermaid
