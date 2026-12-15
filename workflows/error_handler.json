@@ -1,0 +1,88 @@
+{
+  "id": "ErrNotifyTelegrm",
+  "name": "Error Handler (Telegram notify)",
+  "active": false,
+  "nodes": [
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000044",
+      "name": "On Workflow Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000045",
+      "name": "Format Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst wf = d.workflow || {};\nconst ex = d.execution || {};\nconst err = ex.error || {};\nconst node = (err.node && err.node.name) || ex.lastNodeExecuted || 'unknown node';\nconst lines = [\n  'n8n workflow FAILED',\n  'Workflow: ' + (wf.name || 'unknown'),\n  'Node: ' + node,\n  'Error: ' + (err.message || 'no error message'),\n  'Execution: ' + (ex.id || '?') + (ex.mode ? ' (' + ex.mode + ')' : ''),\n];\nif (ex.url) lines.push(ex.url);\nlines.push('Time: ' + DateTime.now().setZone('Europe/Tirane').toFormat('yyyy-LL-dd HH:mm:ss'));\nreturn [{ json: { text: lines.join('\\n').slice(0, 3900) } }];"
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000046",
+      "name": "Notify via Telegram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ String($env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\\/+$/, '') }}/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $env.TELEGRAM_CHAT_ID, text: $json.text } ) }}",
+        "contentType": "json"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "On Workflow Error": {
+      "main": [
+        [
+          {
+            "node": "Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Error": {
+      "main": [
+        [
+          {
+            "node": "Notify via Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Tirane"
+  },
+  "pinData": {},
+  "meta": {
+    "instanceId": "local"
+  },
+  "tags": []
+}

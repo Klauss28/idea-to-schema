@@ -1,0 +1,15 @@
+# secrets — only .env.example is committed
+.env
+
+# generated notes (they belong in the Obsidian vault, not the repo)
+ideas/*
+!ideas/.gitkeep
+
+# end-to-end test output
+tests/e2e/out/
+
+# Private working notes and backups
+.handoff/
+AGENTS.md
+*.bak*
+.pytest_cache/

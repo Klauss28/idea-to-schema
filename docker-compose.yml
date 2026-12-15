@@ -1,0 +1,50 @@
+# Idea-to-Architecture pipeline — n8n stack
+#
+# All state lives in the named volume `n8n_data` (n8n DB, encryption key)
+# plus the ./ideas bind mount (generated markdown notes).
+# Migration to Proxmox LXC = copy .env + volume contents + ideas/ (see README).
+
+services:
+  n8n:
+    image: n8nio/n8n:2.28.7   # pinned; bump deliberately, n8n minors can break workflows
+    container_name: n8n
+    restart: unless-stopped
+    ports:
+      - "5678:5678"           # editor UI: http://localhost:5678
+    extra_hosts:
+      # Docker Desktop provides this name; a plain Linux engine (WSL, Proxmox)
+      # does not. Points at the Docker host, e.g. for a local Ollama.
+      - "host.docker.internal:host-gateway"
+    env_file:
+      - .env                  # secrets + provider config (see .env.example)
+    environment:
+      - GENERIC_TIMEZONE=Europe/Tirane
+      - TZ=Europe/Tirane
+      # secrets/config referenced by the workflows via $env expressions —
+      # keep env access for nodes enabled:
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      # n8n 2.x denies filesystem access by default; the pipeline only ever
+      # writes the generated markdown notes here:
+      - N8N_RESTRICT_FILE_ACCESS_TO=/data/ideas
+      # no public exposure / no webhooks in this setup; allow login over plain http
+      - N8N_SECURE_COOKIE=false
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_PERSONALIZATION_ENABLED=false
+      # keep the execution log from growing unbounded (7 days)
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=168
+    volumes:
+      - n8n_data:/home/node/.n8n          # SQLite DB, credentials, static data
+      - ./ideas:/data/ideas               # generated markdown -> syncs into Obsidian vault
+      - ./workflows:/data/workflows:ro    # for CLI import convenience
+      - ./tests:/data/tests:ro            # lets tests run inside the container's node
+      - ./prompts:/data/prompts:ro        # canonical prompt copies
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5678/healthz > /dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+volumes:
+  n8n_data:

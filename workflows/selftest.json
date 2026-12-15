@@ -1,0 +1,96 @@
+{
+  "id": "SelfTestPipeline",
+  "name": "Selftest (no credentials needed)",
+  "active": false,
+  "nodes": [
+    {
+      "id": "f1f1f1f1-0000-4000-8000-000000000001",
+      "name": "Run Selftest",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "parameters": {}
+    },
+    {
+      "id": "f1f1f1f1-0000-4000-8000-000000000002",
+      "name": "Env Check",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [200, 0],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f1f1f1f1-0000-4000-8000-00000000000a",
+              "name": "env_chat",
+              "value": "={{ String($env.TELEGRAM_CHAT_ID || '') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "f1f1f1f1-0000-4000-8000-000000000003",
+      "name": "Selftest Compose",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [400, 0],
+      "parameters": {
+        "jsCode": "// Exercises the same primitives the real pipeline's Code nodes rely on:\n// task-runner JS execution, luxon DateTime, regex, node references.\nconst envChat = $('Env Check').first().json.env_chat;\nif (!envChat) throw new Error('$env.TELEGRAM_CHAT_ID not readable in expressions - check .env / env_file');\nconst now = DateTime.now().setZone('Europe/Tirane');\nconst m = /^\\s*(refine|explore)\\s*:\\s*([\\s\\S]*)$/i.exec('REFINE: selftest idea');\nif (!m || m[1].toLowerCase() !== 'refine') throw new Error('regex engine sanity check failed');\nconst md = ['---', 'created: ' + now.toISO(), 'mode: selftest', '---', '', '#### Selftest', '', 'selftest ok - written by the Selftest workflow, safe to delete', ''].join('\\n');\nreturn [{ json: { md_content: md, fileName: '.selftest.md', env_chat: envChat, tz_check: now.zoneName } }];"
+      }
+    },
+    {
+      "id": "f1f1f1f1-0000-4000-8000-000000000004",
+      "name": "Convert To File",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [600, 0],
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "md_content",
+        "binaryPropertyName": "data",
+        "options": {
+          "fileName": "={{ $json.fileName }}",
+          "encoding": "utf8"
+        }
+      }
+    },
+    {
+      "id": "f1f1f1f1-0000-4000-8000-000000000005",
+      "name": "Write Selftest File",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [800, 0],
+      "parameters": {
+        "operation": "write",
+        "fileName": "=/data/ideas/{{ $('Selftest Compose').item.json.fileName }}",
+        "dataPropertyName": "data",
+        "options": {}
+      }
+    },
+    {
+      "id": "f1f1f1f1-0000-4000-8000-000000000006",
+      "name": "Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1000, 0],
+      "parameters": {
+        "jsCode": "return [{ json: { selftest: 'passed', wrote: '/data/ideas/.selftest.md', env_readable: true, tz: $('Selftest Compose').first().json.tz_check } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Run Selftest": { "main": [[{ "node": "Env Check", "type": "main", "index": 0 }]] },
+    "Env Check": { "main": [[{ "node": "Selftest Compose", "type": "main", "index": 0 }]] },
+    "Selftest Compose": { "main": [[{ "node": "Convert To File", "type": "main", "index": 0 }]] },
+    "Convert To File": { "main": [[{ "node": "Write Selftest File", "type": "main", "index": 0 }]] },
+    "Write Selftest File": { "main": [[{ "node": "Report", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1", "timezone": "Europe/Tirane" },
+  "pinData": {},
+  "meta": { "instanceId": "local" },
+  "tags": []
+}

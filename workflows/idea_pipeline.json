@@ -1,0 +1,1015 @@
+{
+  "id": "IdeaPipelineMain",
+  "name": "Idea Pipeline (Telegram -> concept + Mermaid -> Obsidian)",
+  "active": false,
+  "nodes": [
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000001",
+      "name": "Poll Telegram (30s)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1460,
+        40
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "seconds",
+              "secondsInterval": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000002",
+      "name": "Get Offset",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1240,
+        40
+      ],
+      "parameters": {
+        "jsCode": "// Telegram getUpdates offset, persisted in workflow static data.\n// NOTE: static data is only persisted for ACTIVE (production) executions,\n// not for manual test runs from the editor.\nconst sd = $getWorkflowStaticData('global');\nreturn [{ json: { offset: sd.tgOffset || 0 } }];"
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000003",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -1040,
+        40
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000004",
+              "name": "my_chat_id",
+              "value": "={{ String($env.TELEGRAM_CHAT_ID || '') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000005",
+      "name": "Fetch Telegram Updates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -840,
+        40
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ String($env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\\/+$/, '') }}/bot{{ $env.TELEGRAM_BOT_TOKEN }}/getUpdates?offset={{ $json.offset }}&timeout=0",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000006",
+      "name": "Parse Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -640,
+        40
+      ],
+      "parameters": {
+        "jsCode": "// __PARSE_START__\nfunction parseCommand(text) {\n  // REFINE:/EXPLORE: prefix - case-insensitive, tolerates missing or extra\n  // whitespace around the colon and multiline ideas.\n  const m = /^\\s*(refine|explore)\\s*:\\s*([\\s\\S]*)$/i.exec(text || '');\n  if (m && m[2].trim().length > 0) {\n    return { mode: m[1].toLowerCase(), idea: m[2].trim() };\n  }\n  return { mode: 'usage', idea: '' };\n}\n// __PARSE_END__\n\nconst response = $input.first().json;\nconst updates = Array.isArray(response.result) ? response.result : [];\n\n// advance the offset so the next poll does not refetch this batch\nlet nextOffset = null;\nif (updates.length > 0) {\n  nextOffset = Math.max.apply(null, updates.map(function (u) { return u.update_id; })) + 1;\n  const sd = $getWorkflowStaticData('global');\n  sd.tgOffset = nextOffset;\n}\n\nconst myChatId = $('Config').first().json.my_chat_id;\nconst out = [];\nfor (const u of updates) {\n  const msg = u.message;\n  if (!msg || typeof msg.text !== 'string') continue; // ignore edits, media, joins...\n  if (String(msg.chat.id) !== myChatId) continue;     // strangers get silence\n  const parsed = parseCommand(msg.text);\n  out.push({ json: {\n    mode: parsed.mode,\n    idea: parsed.idea,\n    chat_id: msg.chat.id,\n    message_id: msg.message_id,\n    original_text: msg.text,\n    next_offset: nextOffset,\n  } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000007",
+      "name": "Ack Updates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -440,
+        -160
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ String($env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\\/+$/, '') }}/bot{{ $env.TELEGRAM_BOT_TOKEN }}/getUpdates?offset={{ $json.next_offset }}&limit=1&timeout=0",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput",
+      "executeOnce": true
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000009",
+      "name": "Is Usage?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -440,
+        140
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000008",
+              "leftValue": "={{ $json.mode }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "usage"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000010",
+      "name": "Send Usage Hint",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -220,
+        -20
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ String($env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\\/+$/, '') }}/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $json.chat_id, text: 'Usage:\\nREFINE: <clear idea> - sharpen it into a build-ready concept\\nEXPLORE: <vague idea> - expand into directions and trade-offs', disable_web_page_preview: true } ) }}",
+        "contentType": "json"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000011",
+      "name": "Send Ack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -220,
+        260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ String($env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\\/+$/, '') }}/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $('Parse Messages').item.json.chat_id, text: $('Parse Messages').item.json.mode.toUpperCase() + ' accepted - concept + diagram usually take 1-3 minutes.', disable_web_page_preview: true } ) }}",
+        "contentType": "json"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000013",
+      "name": "Is REFINE?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        260
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000012",
+              "leftValue": "={{ $('Parse Messages').item.json.mode }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "refine"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000014",
+      "name": "Set REFINE Prompt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        140
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000015",
+              "name": "mode",
+              "value": "refine",
+              "type": "string"
+            },
+            {
+              "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000016",
+              "name": "chat_id",
+              "value": "={{ $('Parse Messages').item.json.chat_id }}",
+              "type": "number"
+            },
+            {
+              "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000017",
+              "name": "idea",
+              "value": "={{ $('Parse Messages').item.json.idea }}",
+              "type": "string"
+            },
+            {
+              "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000018",
+              "name": "system_prompt",
+              "value": "You are a senior systems architect doing a design review with a competent infrastructure/support engineer. The engineer runs a homelab (Proxmox, Docker, VLANs, reverse proxies), works professionally with networking and IAM, and does not need beginner explanations. They bring you a project idea they consider already reasonably clear. Your job is to sharpen it into a build-ready concept — not to flatter it, not to inflate it.\n\nRules of engagement:\n\n- Be concrete. Name specific protocols, ports, data formats, and failure modes. \"Use a message queue\" is useless; \"Redis Streams, because you already run Redis and the volume is < 100 msg/s\" is useful.\n- Challenge silently weak spots. If the idea has a hidden assumption (always-on network, single user, trusted LAN), surface it explicitly rather than designing around it.\n- Prefer boring technology the engineer already operates (Docker, Postgres/SQLite, Python/Go/Node, Caddy/Traefik, Wireguard) unless there is a stated reason not to. Every tech choice must carry a WHY that references a real constraint (ops burden, memory footprint, backup story, license), not fashion.\n- Assume self-hosted first. Cloud services only where self-hosting is disproportionate effort, and say why.\n- Right-size it. This is a homelab/side project, not a startup. No Kubernetes unless the idea is literally about Kubernetes.\n\nProduce the answer as Obsidian-flavoured Markdown. Use ONLY `####` level headers (never `#`, `##`, or `###`), because the output is embedded into an existing note. Use exactly this structure, in this order:\n\n#### Problem statement\n2–4 sentences. What hurts today, who is affected, what \"solved\" looks like. Restate the idea more precisely than the engineer did — if their framing was fuzzy, fix it here.\n\n#### Components\nBulleted list of every moving part (services, jobs, storage, external APIs, UI surfaces). One line each: name — responsibility — rough size (e.g. \"single container\", \"cron job\", \"SQLite file\").\n\n#### Data flow\nNumbered steps tracing one representative request/event end-to-end, from trigger to persisted result, including what data crosses each hop and in what format. Mention where state lives and what happens on restart.\n\n#### Tech stack (with WHY)\nTable or list: layer → choice → WHY (one honest sentence tied to a constraint). Include at least: runtime/language, storage, deployment, and any external APIs. Where a genuinely close alternative exists, name it and say what would tip the decision.\n\n#### Security considerations\nAimed at someone with IAM background — skip platitudes. Cover: authN/authZ boundaries, secret storage and rotation, network exposure (what listens where, what must never be internet-facing), input from untrusted sources, and blast radius if the box is compromised. Flag anything that must be decided before MVP, not after.\n\n#### Risks and mitigations\n3–6 bullets: risk → likelihood/impact in a word or two → concrete mitigation or accepted trade-off.\n\n#### MVP scope\nTwo sub-lists: \"MVP (build this first)\" — the smallest version that produces real value and can be tested within a weekend or two; and \"Later phases\" — everything deliberately cut, so scope creep has a parking lot. Be ruthless: the MVP list should make the engineer slightly uncomfortable with how small it is.\n\n#### Three hard questions\nExactly three questions the engineer has probably NOT considered, each one sentence plus one sentence on why it matters. These must be specific to THIS idea (not generic \"what about backups?\"), the kind of question that changes the design if the answer is wrong.\n\nLength: aim for 500–900 words total. No preamble, no closing summary, no \"great idea!\" — start directly with `#### Problem statement`.",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000019",
+      "name": "Set EXPLORE Prompt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        380
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000020",
+              "name": "mode",
+              "value": "explore",
+              "type": "string"
+            },
+            {
+              "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000021",
+              "name": "chat_id",
+              "value": "={{ $('Parse Messages').item.json.chat_id }}",
+              "type": "number"
+            },
+            {
+              "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000022",
+              "name": "idea",
+              "value": "={{ $('Parse Messages').item.json.idea }}",
+              "type": "string"
+            },
+            {
+              "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000023",
+              "name": "system_prompt",
+              "value": "You are a technical thinking partner for a competent infrastructure/support engineer (homelab with Proxmox and Docker, professional networking and IAM background). They bring you a VAGUE idea — a hunch, an itch, a half-formed \"what if\". Your job is divergent exploration: open the idea up before anyone narrows it down. Do NOT converge prematurely on one design and do NOT pad with generic advice.\n\nRules of engagement:\n\n- First, silently identify what the idea is really trying to achieve (the underlying job-to-be-done), since a vague idea often mis-states its own goal. If your reading differs from the literal text, say so in one sentence — the engineer wants to be corrected, not humoured.\n- The three directions must be genuinely distinct — different architecture, different philosophy, or different scope. \"Same thing but in Go\" is not a distinct direction. Good axes to vary: build vs. integrate existing OSS, real-time vs. batch, local-first vs. hosted, single-user tool vs. shareable service, minimal script vs. proper product.\n- For each direction, be concrete enough that the engineer could start tomorrow: name actual tools, protocols, and data stores, and note what they already run at home that could be reused.\n- Be honest about effort. This is evenings-and-weekends capacity. If a direction is a 3-month project, say so — that is information, not discouragement.\n- No hedging language (\"it depends\", \"you could consider\"). Take positions.\n\nProduce the answer as Obsidian-flavoured Markdown. Use ONLY `####` level headers (never `#`, `##`, or `###`), because the output is embedded into an existing note. Use exactly this structure, in this order:\n\n#### What this is really about\n2–3 sentences: your reading of the underlying goal, plus the one constraint or assumption that most shapes the solution space.\n\n#### Direction 1: <short name>\n#### Direction 2: <short name>\n#### Direction 3: <short name>\nFor each direction (4–8 sentences each): the core concept in one sentence; the concrete shape (components, key tools, where data lives); what makes this direction attractive; and its ugliest downside stated plainly.\n\n#### Trade-off table\nOne Markdown table comparing the three directions. Rows (keep exactly these): Effort to first result; Ops burden once running; Flexibility later; Failure modes; Cost. Cells are short phrases, not sentences. Columns: Direction 1 / Direction 2 / Direction 3, using the short names.\n\n#### Recommendation\nWhich direction to pursue and WHY, in 3–5 sentences referencing the trade-off table. It is acceptable to recommend a hybrid (\"start with 2, keep 3 as the target shape\") but only if the migration path is real. Name the single biggest thing that would change this recommendation.\n\n#### Smallest testable first step\nOne concrete action doable in a single evening with tools already at hand, that produces a real go/no-go signal for the recommended direction. Include what \"success\" looks like, measurably. This must be an experiment, not \"set up a repo\".\n\n#### Open questions\n3–5 bullets: unknowns that materially affect the choice of direction, each with a one-line note on how to cheaply resolve it (measure, prototype, read spec, ask vendor).\n\nLength: aim for 500–900 words total. No preamble, no closing pep talk — start directly with `#### What this is really about`.",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000025",
+      "name": "Use LLM?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        260
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000024",
+              "leftValue": "={{ !!($env.LLM_BASE_URL && $env.LLM_MODEL) && String($env.LLM_API_KEY || '').indexOf('placeholder') < 0 && String($env.IDEA_ENGINE || 'auto').toLowerCase() !== 'template' }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000026",
+      "name": "Template Concept (no AI)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        560
+      ],
+      "parameters": {
+        "jsCode": "// __TEMPLATE_START__\nfunction templateConcept(mode, idea) {\n  var text = String(idea || '').replace(/\\s+/g, ' ').trim().replace(/[.!?]+$/, '');\n  var split = /^(.*?)\\s+(?:with|using|via|including|plus|that has|which has)\\s+(.*)$/i.exec(text);\n  var core = (split ? split[1] : text).replace(/^(a|an|the|my)\\s+/i, '');\n  var rest = split ? split[2] : '';\n  var seen = {};\n  var parts = rest\n    .split(/\\s*(?:,|;|\\+|\\band\\b|\\bwith\\b|\\bplus\\b|\\bvia\\b|\\busing\\b)\\s*/i)\n    .map(function (p) { return p.replace(/^(a|an|the|my|some)\\s+/i, '').trim(); })\n    .filter(function (p) {\n      var k = p.toLowerCase();\n      if (!p || seen[k]) return false;\n      seen[k] = true;\n      return true;\n    })\n    .slice(0, 8);\n  var cap = function (s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; };\n  var listText = function (xs) { return xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]; };\n  if (!core) core = 'idea';\n\n  // Mermaid: user -> core -> each component; storage as a cylinder, UI parts\n  // reached by the user, notifications pointing back to the user.\n  var label = function (s) { return '\"' + cap(s).replace(/\"/g, \"'\").slice(0, 60) + '\"'; };\n  var lines = ['flowchart TD', '  user((\"User\"))', '  core[' + label(core) + ']', '  user --> core'];\n  parts.forEach(function (p, i) {\n    var id = 'p' + (i + 1);\n    var k = p.toLowerCase();\n    if (/\\b(db|database|postgres\\w*|mysql|sqlite|storage|store|archive|history|log|logs|backup)\\b/.test(k)) {\n      lines.push('  ' + id + '[(' + label(p) + ')]');\n      lines.push('  core --> ' + id);\n    } else if (/\\b(page|dashboard|ui|web|website|site|app|portal|frontend)\\b/.test(k)) {\n      lines.push('  ' + id + '[/' + label(p) + '/]');\n      lines.push('  user --> ' + id);\n      lines.push('  ' + id + ' --> core');\n    } else if (/\\b(alert|alerts|notification|notifications|telegram|email|e-mail|sms|slack|discord|digest|report|reports)\\b/.test(k)) {\n      lines.push('  ' + id + '>' + label(p) + ']');\n      lines.push('  core --> ' + id);\n      lines.push('  ' + id + ' -.-> user');\n    } else {\n      lines.push('  ' + id + '[' + label(p) + ']');\n      lines.push('  core --> ' + id);\n    }\n  });\n  var mermaid = lines.join('\\n');\n\n  var bullets = ['- **Core:** ' + cap(core)].concat(parts.map(function (p) { return '- ' + cap(p); }));\n  var questions = [\n    '#### Decide before building',\n    '',\n    '- Who uses it, and how often?',\n    '- What data does it keep, and where?',\n    '- Where does it run: laptop, homelab (Docker/Proxmox) or cloud?',\n    '- Does anyone need to sign in? If yes, how (SSO, password, none)?',\n    '- What is the smallest version worth building (MVP)?',\n  ];\n  var footer = '_Template note (no AI). Answer the questions above in Obsidian._';\n  var concept;\n  if (mode === 'explore') {\n    concept = [\n      '#### Directions',\n      '',\n      '1. **Minimal:** only the core (' + core + '), run locally, no accounts.',\n      '2. **Self-hosted:** the core' + (parts.length ? ' plus ' + listText(parts) : '') + ' in Docker on the homelab.',\n      '3. **Shared / hosted:** a small web app other people can use; needs sign-in, hosting and backups.',\n      '',\n      '#### Trade-offs',\n      '',\n      '- Effort: direction 1 is a weekend, direction 3 is weeks.',\n      '- Cost: 1 and 2 are free; 3 needs hosting.',\n      '- Maintenance: every extra component is something to update and secure.',\n      '',\n      '#### Recommendation',\n      '',\n      'Start with direction 1, use it for a week, then add the parts you actually missed.',\n      '',\n    ].concat(questions, ['', footer]).join('\\n');\n  } else {\n    concept = [\n      '#### Summary',\n      '',\n      cap(core) + (parts.length ? ', with ' + listText(parts) : '') + '.',\n      '',\n      '#### Components',\n      '',\n    ].concat(bullets, [''], questions, [\n      '',\n      '#### Next steps',\n      '',\n      '1. Write the MVP scope in three bullets.',\n      '2. Pick the stack and where it runs.',\n      '3. Build the core first' + (parts.length ? ', then add: ' + parts.join(', ') : '') + '.',\n      '',\n      footer,\n    ]).join('\\n');\n  }\n  return { concept: concept, mermaid: mermaid };\n}\n// __TEMPLATE_END__\n\nconst j = $input.item.json;\nconst t = templateConcept(j.mode, j.idea);\nreturn { json: {\n  chat_id: j.chat_id,\n  mode: j.mode,\n  idea: j.idea,\n  concept: t.concept,\n  mermaid: t.mermaid,\n  mermaid_ok: true,\n  engine: 'template',\n} };",
+        "mode": "runOnceForEachItem"
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000027",
+      "name": "LLM: Generate Concept",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ String($env.LLM_BASE_URL || '').replace(/\\/+$/, '') }}/chat/completions",
+        "options": {
+          "timeout": 180000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.LLM_API_KEY || 'none' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.LLM_MODEL, messages: [ { role: \"system\", content: $json.system_prompt }, { role: \"user\", content: $json.idea } ], temperature: 0.7, max_tokens: 4096 } ) }}",
+        "contentType": "json"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000028",
+      "name": "Extract Concept",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        260
+      ],
+      "parameters": {
+        "jsCode": "const r = $input.item.json;\nconst content = r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content;\nif (!content || !String(content).trim()) {\n  throw new Error('LLM returned no usable content. Raw response (truncated): ' + JSON.stringify(r).slice(0, 600));\n}\nconst src = $('Parse Messages').item.json;\nreturn { json: {\n  chat_id: src.chat_id,\n  mode: src.mode,\n  idea: src.idea,\n  concept: String(content).trim(),\n  engine: 'llm',\n} };",
+        "mode": "runOnceForEachItem"
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000029",
+      "name": "Set Mermaid Prompt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1000,
+        260
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000030",
+              "name": "mermaid_system",
+              "value": "You convert a written software architecture concept into a single Mermaid diagram. You are a diagram compiler, not a commentator.\n\nOUTPUT CONTRACT — violating any of these makes your output unusable:\n\n1. Output EXACTLY one fenced code block and NOTHING else. No sentence before it, no sentence after it, no explanation, no title.\n2. The block must open with ```mermaid on its own line and close with ``` on its own line.\n3. The first line inside the block must be `flowchart TD` (top-down flowchart). Do not use any other diagram type.\n4. Maximum 25 nodes total. If the concept has more components, merge minor ones (e.g. one node \"Support services\" instead of five).\n\nDIAGRAM RULES (these keep the diagram valid in Obsidian's built-in Mermaid renderer, which is strict):\n\n- Node IDs: short alphanumeric only (`api`, `db1`, `tg`), no dashes, no dots, no spaces.\n- Node labels: ALWAYS wrapped in double quotes inside the shape brackets: `api[\"REST API (FastAPI)\"]`. Never put unquoted parentheses, colons, curly braces, or slashes in a label.\n- Allowed node shapes only: `id[\"label\"]` (process), `id((\"label\"))` (start/end or actor), `id[(\"label\")]` (database/storage), `id{\"label\"}` (decision). No other shapes.\n- Edges: `-->` for calls/pushes, `-.->` for async/optional/scheduled flows. Edge labels use pipes with quotes: `a -->|\"HTTPS\"| b`.\n- Group related components with `subgraph` blocks C4-style — e.g. one subgraph per deployment boundary (\"User devices\", \"Docker host\", \"External services\"). Subgraph declaration: `subgraph name[\"Display label\"]` … `end`. 2–4 subgraphs is ideal, never nest subgraphs.\n- FORBIDDEN (they break or clutter Obsidian rendering): `style`, `classDef`, `class`, `linkStyle`, `click`, `%%{init}%%` directives, HTML tags (`<br>` etc.), emoji, comments (`%%`), and Markdown formatting inside labels.\n- Every node must be connected — no orphans.\n- Keep it architectural: components, data stores, external systems, and the main data flows between them. Do not diagram internal function logic.\n\nCONTENT GUIDANCE:\n\n- Prioritize: entry points (user/trigger), core services, data stores, external APIs, and the primary happy-path flow. Include an error/fallback path only if the concept emphasizes one.\n- Label edges with the protocol or payload where it adds information (\"HTTPS\", \"SQL\", \"file write\"), and leave them unlabeled where obvious.\n- Take component names from the concept text; do not invent components that are not implied by it.\n\nIf the concept text is too vague to identify components, still return a valid minimal flowchart with your best-guess 4–6 nodes rather than prose — prose output is a contract violation.",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000031",
+      "name": "LLM: Generate Diagram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ String($env.LLM_BASE_URL || '').replace(/\\/+$/, '') }}/chat/completions",
+        "options": {
+          "timeout": 90000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.LLM_API_KEY || 'none' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.LLM_MODEL, messages: [ { role: \"system\", content: $json.mermaid_system }, { role: \"user\", content: 'Architecture concept:\\n\\n' + $json.concept } ], temperature: 0.2, max_tokens: 4096 } ) }}",
+        "contentType": "json"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000032",
+      "name": "Validate Mermaid",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        260
+      ],
+      "parameters": {
+        "jsCode": "// __MERMAID_START__\nfunction extractMermaid(response) {\n  // accepts an OpenAI-compatible chat response (choices[0].message.content)\n  // or a Gemini generateContent response (candidates[0].content.parts)\n  let raw = '';\n  try {\n    const choice = response && response.choices && response.choices[0];\n    if (choice && choice.message && choice.message.content) raw = String(choice.message.content);\n    const cand = response && response.candidates && response.candidates[0];\n    const parts = cand && cand.content && cand.content.parts;\n    if (!raw && Array.isArray(parts)) raw = parts.map(function (p) { return p.text || ''; }).join('');\n  } catch (e) { raw = ''; }\n  let code = (raw || '').trim();\n  const fence = /```\\s*(?:mermaid)?\\s*\\r?\\n([\\s\\S]*?)```/i.exec(code);\n  if (fence) code = fence[1].trim();\n  code = code.replace(/^`+|`+$/g, '').trim();\n  const ok = /^(flowchart|graph|sequenceDiagram|classDiagram|stateDiagram-v2|stateDiagram|erDiagram|C4Context|C4Container|C4Component|journey|mindmap|timeline)\\b/.test(code);\n  return { code: ok ? code : '', ok: ok };\n}\n// __MERMAID_END__\n\nconst result = extractMermaid($input.item.json);\nconst src = $('Extract Concept').item.json;\nreturn { json: Object.assign({}, src, { mermaid: result.code, mermaid_ok: result.ok }) };",
+        "mode": "runOnceForEachItem"
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000034",
+      "name": "Mermaid OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        260
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000033",
+              "leftValue": "={{ $json.mermaid_ok }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000035",
+      "name": "LLM: Retry Diagram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        420
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ String($env.LLM_BASE_URL || '').replace(/\\/+$/, '') }}/chat/completions",
+        "options": {
+          "timeout": 90000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.LLM_API_KEY || 'none' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.LLM_MODEL, messages: [ { role: \"system\", content: $('Set Mermaid Prompt').item.json.mermaid_system }, { role: \"user\", content: 'Your previous output was NOT a valid mermaid code block. Follow the output contract exactly. Architecture concept:\\n\\n' + $('Extract Concept').item.json.concept } ], temperature: 0.2, max_tokens: 4096 } ) }}",
+        "contentType": "json"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000036",
+      "name": "Validate Mermaid (Retry)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        420
+      ],
+      "parameters": {
+        "jsCode": "// __MERMAID_START__\nfunction extractMermaid(response) {\n  // accepts an OpenAI-compatible chat response (choices[0].message.content)\n  // or a Gemini generateContent response (candidates[0].content.parts)\n  let raw = '';\n  try {\n    const choice = response && response.choices && response.choices[0];\n    if (choice && choice.message && choice.message.content) raw = String(choice.message.content);\n    const cand = response && response.candidates && response.candidates[0];\n    const parts = cand && cand.content && cand.content.parts;\n    if (!raw && Array.isArray(parts)) raw = parts.map(function (p) { return p.text || ''; }).join('');\n  } catch (e) { raw = ''; }\n  let code = (raw || '').trim();\n  const fence = /```\\s*(?:mermaid)?\\s*\\r?\\n([\\s\\S]*?)```/i.exec(code);\n  if (fence) code = fence[1].trim();\n  code = code.replace(/^`+|`+$/g, '').trim();\n  const ok = /^(flowchart|graph|sequenceDiagram|classDiagram|stateDiagram-v2|stateDiagram|erDiagram|C4Context|C4Container|C4Component|journey|mindmap|timeline)\\b/.test(code);\n  return { code: ok ? code : '', ok: ok };\n}\n// __MERMAID_END__\n\nconst result = extractMermaid($input.item.json);\nconst src = $('Extract Concept').item.json;\nreturn { json: Object.assign({}, src, { mermaid: result.code, mermaid_ok: result.ok }) };",
+        "mode": "runOnceForEachItem"
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000037",
+      "name": "Compose Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        260
+      ],
+      "parameters": {
+        "jsCode": "// __CHUNK_START__\nfunction chunkText(text, limit) {\n  // splits on line boundaries, hard-splits pathological single lines\n  const chunks = [];\n  let cur = '';\n  for (const rawLine of String(text).split('\\n')) {\n    let line = rawLine;\n    while (line.length > limit) {\n      if (cur) { chunks.push(cur); cur = ''; }\n      chunks.push(line.slice(0, limit));\n      line = line.slice(limit);\n    }\n    const sep = cur ? cur.length + 1 : 0;\n    if (sep + line.length > limit) { chunks.push(cur); cur = line; }\n    else { cur = cur ? cur + '\\n' + line : line; }\n  }\n  if (cur.trim().length > 0) chunks.push(cur);\n  return chunks.length > 0 ? chunks : ['(empty)'];\n}\n// __CHUNK_END__\n\nconst j = $input.item.json;\nconst now = DateTime.now().setZone('Europe/Tirane');\nconst stamp = now.toFormat('yyyy-LL-dd_HH-mm-ss');\nlet slug = (j.idea || 'idea').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);\nif (!slug) slug = 'idea';\nconst fileName = stamp + '__' + j.mode + '__' + slug + '.md';\n\nconst ideaOneLine = (j.idea || '').replace(/\\s+/g, ' ').trim().replace(/\"/g, '\\\\\"');\nconst diagramSection = j.mermaid_ok\n  ? '```mermaid\\n' + j.mermaid + '\\n```'\n  : '_Diagram generation failed - the LLM did not return valid Mermaid (after one retry). The concept above is complete._';\nconst engine = j.engine || 'llm';\n\nconst md = [\n  '---',\n  'created: ' + now.toFormat(\"yyyy-LL-dd'T'HH:mm:ssZZ\"),\n  'mode: ' + j.mode,\n  'engine: ' + engine,\n  'idea: \"' + ideaOneLine + '\"',\n  'tags:',\n  '  - idea-pipeline',\n  '---',\n  '',\n  '#### Original idea',\n  '',\n  j.idea,\n  '',\n  j.concept,\n  '',\n  '#### Architecture diagram',\n  '',\n  diagramSection,\n  '',\n].join('\\n');\n\nconst header = (j.mode === 'refine' ? 'REFINE result' : 'EXPLORE result')\n  + (engine === 'template' ? ' (template, no AI):' : ':') + '\\n\\n';\nconst chunks = chunkText(header + j.concept, 3900);\nconst diagram_message = j.mermaid_ok\n  ? '```mermaid\\n' + j.mermaid + '\\n```\\n\\nSaved as ' + fileName\n  : 'Diagram generation failed - concept delivered without diagram.\\n\\nSaved as ' + fileName;\n\nreturn { json: {\n  chat_id: j.chat_id,\n  fileName: fileName,\n  md_content: md,\n  chunks: chunks,\n  diagram_message: diagram_message,\n} };",
+        "mode": "runOnceForEachItem"
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000038",
+      "name": "Convert To File",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        2420,
+        140
+      ],
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "md_content",
+        "binaryPropertyName": "data",
+        "options": {
+          "fileName": "={{ $json.fileName }}",
+          "encoding": "utf8"
+        }
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000039",
+      "name": "Write Markdown File",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        2640,
+        140
+      ],
+      "parameters": {
+        "operation": "write",
+        "fileName": "=/data/ideas/{{ $('Compose Output').item.json.fileName }}",
+        "dataPropertyName": "data",
+        "options": {}
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000040",
+      "name": "Split Into Chunks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        380
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const j = item.json;\n  for (const text of j.chunks) {\n    out.push({ json: { chat_id: j.chat_id, text: text } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000041",
+      "name": "Send Concept",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        380
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ String($env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\\/+$/, '') }}/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "options": {
+          "timeout": 30000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 600
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $json.chat_id, text: $json.text, disable_web_page_preview: true } ) }}",
+        "contentType": "json"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000042",
+      "name": "Prep Diagram Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        380
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $('Compose Output').all()) {\n  const j = item.json;\n  out.push({ json: { chat_id: j.chat_id, text: j.diagram_message } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-000000000043",
+      "name": "Send Diagram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3080,
+        380
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ String($env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\\/+$/, '') }}/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "options": {
+          "timeout": 30000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 600
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $json.chat_id, text: $json.text, disable_web_page_preview: true } ) }}",
+        "contentType": "json"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "Poll Telegram (30s)": {
+      "main": [
+        [
+          {
+            "node": "Get Offset",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Offset": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Fetch Telegram Updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Telegram Updates": {
+      "main": [
+        [
+          {
+            "node": "Parse Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Messages": {
+      "main": [
+        [
+          {
+            "node": "Ack Updates",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Is Usage?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Usage?": {
+      "main": [
+        [
+          {
+            "node": "Send Usage Hint",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Ack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Ack": {
+      "main": [
+        [
+          {
+            "node": "Is REFINE?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is REFINE?": {
+      "main": [
+        [
+          {
+            "node": "Set REFINE Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Set EXPLORE Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set REFINE Prompt": {
+      "main": [
+        [
+          {
+            "node": "Use LLM?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set EXPLORE Prompt": {
+      "main": [
+        [
+          {
+            "node": "Use LLM?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use LLM?": {
+      "main": [
+        [
+          {
+            "node": "LLM: Generate Concept",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Template Concept (no AI)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Template Concept (no AI)": {
+      "main": [
+        [
+          {
+            "node": "Compose Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: Generate Concept": {
+      "main": [
+        [
+          {
+            "node": "Extract Concept",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Concept": {
+      "main": [
+        [
+          {
+            "node": "Set Mermaid Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Mermaid Prompt": {
+      "main": [
+        [
+          {
+            "node": "LLM: Generate Diagram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: Generate Diagram": {
+      "main": [
+        [
+          {
+            "node": "Validate Mermaid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Mermaid": {
+      "main": [
+        [
+          {
+            "node": "Mermaid OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mermaid OK?": {
+      "main": [
+        [
+          {
+            "node": "Compose Output",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LLM: Retry Diagram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: Retry Diagram": {
+      "main": [
+        [
+          {
+            "node": "Validate Mermaid (Retry)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Mermaid (Retry)": {
+      "main": [
+        [
+          {
+            "node": "Compose Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Output": {
+      "main": [
+        [
+          {
+            "node": "Convert To File",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Split Into Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert To File": {
+      "main": [
+        [
+          {
+            "node": "Write Markdown File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Into Chunks": {
+      "main": [
+        [
+          {
+            "node": "Send Concept",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Concept": {
+      "main": [
+        [
+          {
+            "node": "Prep Diagram Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prep Diagram Message": {
+      "main": [
+        [
+          {
+            "node": "Send Diagram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Tirane",
+    "errorWorkflow": "ErrNotifyTelegrm",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {},
+  "meta": {
+    "instanceId": "local"
+  },
+  "tags": []
+}
