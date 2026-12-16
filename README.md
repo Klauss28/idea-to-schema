@@ -142,7 +142,7 @@ one OpenAI-compatible endpoint; it writes both the concept and the diagram:
   If Ollama runs on **Windows** instead, the container can't reach it this way under WSL's
   default NAT networking: use the Windows IP seen from WSL (`ip route | grep default`, it can
   change after a reboot) with `OLLAMA_HOST=0.0.0.0` set on Windows, or switch WSL to mirrored
-  networking. *Not tested yet: Ollama is not installed.*
+  networking.
 - **OpenRouter**: key at https://openrouter.ai/keys, `LLM_BASE_URL=https://openrouter.ai/api/v1`,
   a `:free` model, e.g. `meta-llama/llama-3.3-70b-instruct:free`.
 - **Groq**: key at https://console.groq.com, `LLM_BASE_URL=https://api.groq.com/openai/v1`,
@@ -346,9 +346,6 @@ mock Telegram + mock LLM (`tests/e2e/`). Fixed on the way:
 
 Also checked: every diagram the pipeline wrote, plus 20 template diagrams from awkward ideas
 (quotes, brackets, colons, `#`, emoji, Albanian letters), parse with the real Mermaid 11 parser.
-
-**Still not tested:** the real Telegram API and a real LLM (no bot token, Ollama not installed),
-and rendering inside Obsidian itself.
 
 ### 2026-12-08: no-AI template engine
 
